@@ -85,6 +85,7 @@
   .raisons { list-style:none; padding:0; margin:20px 0 0; }
   .raisons li { display:flex; gap:12px; padding:11px 0; border-top:1px solid var(--trait); font-size:16px; }
   .raisons li:last-child { border-bottom:1px solid var(--trait); }
+  .version { color:var(--doux); font-size:13px; text-align:center; margin-top:28px; }
   .nutri { margin-top:22px; }
   .nutri h3 { font-size:17px; margin:0 0 8px; } .nutri h3 span { color:var(--doux); font-weight:400; font-size:14px; }
   .nutri table { width:100%; border-collapse:collapse; font-size:15px; }
@@ -142,6 +143,8 @@
     <summary>Dernière course</summary>
     <section class="ticket"><div id="dernier"></div></section>
   </details>
+  <!-- à augmenter à chaque publication : permet de vérifier que le téléphone a la dernière version -->
+  <p class="version">Version 8</p>
 </main>
 
 <main class="page cache" id="recherche">
@@ -238,7 +241,7 @@ const ICONE = {
   mauvais: '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="var(--n-mauvais)" stroke-width="2.8" stroke-linecap="round" aria-label="À éviter"><path d="M6 6l12 12M18 6L6 18"/></svg>',
   croix: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>'
 };
-let produitCourant = null, codeCourant = null, scanner = null, ajoutRecent = false;
+let produitCourant = null, codeCourant = null, scanner = null, ajoutRecent = false, offEnAttente = null;
 
 function montrer(id) {
   for (const s of ['accueil', 'recherche', 'scan', 'fiche', 'inconnu']) $(s).classList.toggle('cache', s !== id);
@@ -332,21 +335,30 @@ $('btnStop').onclick = async () => { await arreterScan(); afficherAccueil(); };
 
 async function chercher(code) {
   codeCourant = code;
-  const memoire = lire('produits', {});
-  if (memoire[code]) return afficherFiche({ ...memoire[code], ...(lire('nutrition', {})[code] || {}) });
+  // local : ingrédients que Leo a photographiés. perso : valeurs de tableau qu'il a photographiées.
+  // Même pour un produit retenu, on redemande la base : elle a souvent les valeurs nutritionnelles.
+  const local = lire('produits', {})[code], perso = lire('nutrition', {})[code] || {};
+  offEnAttente = null;
   montrer('recherche');
   let p = null;
   try {
-    const r = await fetch(`https://world.openfoodfacts.org/api/v2/product/${code}.json?fields=product_name,brands,ingredients_text,ingredients_text_en,additives_tags,labels_tags,nova_group,nutriscore_grade,categories_tags,nutriments,serving_quantity`, { signal: AbortSignal.timeout(12000) });
+    const r = await fetch(`https://world.openfoodfacts.org/api/v2/product/${code}.json?fields=product_name,brands,ingredients_text,ingredients_text_en,additives_tags,labels_tags,nova_group,nutriscore_grade,categories_tags,nutriments,serving_quantity`, { signal: AbortSignal.timeout(local ? 4000 : 12000) }); // produit retenu : ne pas faire attendre en magasin
     if (r.ok) p = (await r.json()).product;
     else if (r.status !== 404) throw new Error(r.status);
-  } catch { return demanderPhoto("Pas de réponse de la base de produits", "Vérifie ta connexion. Tu peux aussi photographier les ingrédients : la note se calcule sur le téléphone."); }
+  } catch {
+    if (local) return afficherFiche({ ...local, ...perso }); // hors connexion : ce qu'on a retenu
+    return demanderPhoto("Pas de réponse de la base de produits", "Vérifie ta connexion. Tu peux aussi photographier les ingrédients : la note se calcule sur le téléphone.");
+  }
   const ingredients = p && (p.ingredients_text_en || p.ingredients_text);
+  const off = p ? { marque: p.brands, labels: p.labels_tags, categories: p.categories_tags, nova: p.nova_group, nutriscore: p.nutriscore_grade, ...nutritionOFF(p) } : {};
+  if (local) return afficherFiche({ ...off, ...local, labels: [...(off.labels || []), ...(local.labels || [])], ...perso });
   if (!p) return demanderPhoto('Produit inconnu', "Il n'est pas encore dans la base. Photographie la liste des ingrédients : l'appli la lit et retiendra ce produit pour la prochaine fois.");
-  if (!ingredients) return demanderPhoto(p.product_name || 'Produit sans ingrédients', "Ce produit est dans la base, mais sans ses ingrédients. Photographie-les pour obtenir la note.", p.product_name);
+  if (!ingredients) {
+    offEnAttente = { code, off }; // valeurs nutritionnelles de la base, à garder après la photo des ingrédients
+    return demanderPhoto(p.product_name || 'Produit sans ingrédients', "Ce produit est dans la base, mais sans ses ingrédients. Photographie-les pour obtenir la note.", p.product_name);
+  }
   // Valeurs d'Open Food Facts, complétées par celles que Leo a photographiées pour ce produit.
-  afficherFiche({ nom: p.product_name || 'Produit sans nom', marque: p.brands, ingredients, additifs: p.additives_tags, labels: p.labels_tags, categories: p.categories_tags, nova: p.nova_group, nutriscore: p.nutriscore_grade,
-    ...nutritionOFF(p), ...(lire('nutrition', {})[code] || {}) });
+  afficherFiche({ nom: p.product_name || 'Produit sans nom', ingredients, additifs: p.additives_tags, ...off, ...perso });
 }
 
 function afficherFiche(p) {
@@ -487,7 +499,8 @@ $('btnNoter').onclick = () => {
   const p = { nom: $('nomManuel').value.trim() || 'Produit ' + codeCourant, ingredients,
     labels: [$('estBio').checked ? 'organic' : '', $('estElevage').checked ? 'antibiotic free' : ''] };
   const memoire = lire('produits', {}); memoire[codeCourant] = p; ecrire('produits', memoire);
-  afficherFiche(p);
+  const off = offEnAttente && offEnAttente.code === codeCourant ? offEnAttente.off : {};
+  afficherFiche({ ...off, ...p, labels: [...(off.labels || []), ...p.labels], ...(lire('nutrition', {})[codeCourant] || {}) });
 };
 
 afficherAccueil();
