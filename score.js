@@ -123,13 +123,16 @@ function noter(p) {
   else if (nova <= 2 && nova) gain(0, 'Brut ou peu transformé');
 
   // 4. Nutrition pour 100 g
-  const nutrition = ['sucre', 'sel', 'grasSatures', 'fibres', 'proteines', 'kcal'].some(k => aChiffre(p[k]));
+  const nutrition = ['sucre', 'sel', 'grasSatures', 'graisses', 'glucides', 'fibres', 'proteines', 'kcal'].some(k => aChiffre(p[k]));
+  // Graisses surtout insaturées (huile d'olive : 15 % de saturées) : pas de pénalité. Beurre, coco, palme : si.
+  // Réservé aux produits bruts (huiles, noix) : un snack frit ultra-transformé reste pénalisé.
+  const satureesMinoritaires = nova && nova <= 2 && aChiffre(p.grasSatures) && aChiffre(p.graisses) && p.graisses > 0 && p.grasSatures / p.graisses <= 0.33;
   if (aChiffre(p.sucre)) {
     if (p.sucre > 22.5) perte(20, `Très sucré (${Math.round(p.sucre)} g / 100 g) : mauvais pour l'équilibre hormonal`);
     else if (p.sucre > 10) perte(10, `Sucré (${Math.round(p.sucre)} g / 100 g)`);
     else if (p.sucre > 5) perte(4, `Un peu sucré (${Math.round(p.sucre)} g / 100 g)`);
   }
-  if (aChiffre(p.grasSatures)) {
+  if (aChiffre(p.grasSatures) && !satureesMinoritaires) {
     if (p.grasSatures > 5) perte(12, `Riche en graisses saturées (${Math.round(p.grasSatures)} g / 100 g)`);
     else if (p.grasSatures > 2.5) perte(5, `Graisses saturées (${p.grasSatures.toFixed(1)} g / 100 g)`);
   }
@@ -137,12 +140,17 @@ function noter(p) {
     if (p.sel > 1.5) perte(12, `Très salé (${p.sel.toFixed(1)} g / 100 g)`);
     else if (p.sel > 0.9) perte(5, `Salé (${p.sel.toFixed(1)} g / 100 g)`);
   }
+  if (satureesMinoritaires && p.graisses >= 20) gain(0, 'Graisses surtout insaturées (bonnes graisses)');
   if (aChiffre(p.kcal) && p.kcal > 450 && nova >= 3) perte(6, `Très calorique (${Math.round(p.kcal)} kcal / 100 g)`);
   if (aChiffre(p.fibres) && p.fibres >= 6) gain(6, `Riche en fibres (${Math.round(p.fibres)} g / 100 g)`);
   else if (aChiffre(p.fibres) && p.fibres >= 3) gain(3, `Source de fibres (${Math.round(p.fibres)} g / 100 g)`);
   if (aChiffre(p.proteines) && p.proteines >= 15) gain(8, `Riche en protéines (${Math.round(p.proteines)} g / 100 g) : bon pour la récupération`);
   else if (aChiffre(p.proteines) && p.proteines >= 10) gain(5, `Source de protéines (${Math.round(p.proteines)} g / 100 g)`);
-  if (!nutrition && p.nutriscore) {
+  // Nutri-Score en secours quand les valeurs détaillées sont trop rares pour juger seules.
+  const valeursCles = ['sucre', 'sel', 'grasSatures', 'fibres', 'proteines'].filter(k => aChiffre(p[k])).length;
+  // …sans punir deux fois ce que les valeurs détaillées ont déjà puni (le Nutri-Score en découle).
+  const dejaPuni = raisons.some(r => !r.bon && /sucré|saturées|salé/i.test(r.txt));
+  if (valeursCles < 3 && p.nutriscore && !dejaPuni) {
     const pts = { a: 0, b: 3, c: 8, d: 15, e: 22 }[p.nutriscore];
     if (pts) perte(pts, `Nutri-Score ${p.nutriscore.toUpperCase()}`);
   }

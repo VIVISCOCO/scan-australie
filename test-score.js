@@ -32,4 +32,19 @@ assert.ok(!noter({ nom: 'Oat milk', ingredients: 'Water, oats, sea salt', catego
 assert.ok(!noter({ nom: 'Plant burger', ingredients: 'Pea protein, water', categories: ['en:meat-alternatives'] }).raisons.some(r => /animal/.test(r.txt)));
 assert.ok(!noter({ nom: 'Sugar snap peas', ingredients: 'Sugar snap peas' }).raisons.some(r => /Sucre/.test(r.txt)));
 
+// Huile d'olive extra vierge (Moro, données Open Food Facts) : bonne note, pas punie pour ses graisses saturées
+const olive = noter({ nom: 'Extra Virgin Olive Oil', ingredients: 'Extra virgin olive oil', categories: ['en:extra-virgin-olive-oils'], nova: 2, kcal: 810, graisses: 91, grasSatures: 14, proteines: 0, sel: 0 });
+assert.ok(olive.note >= 85, 'huile d\'olive ' + olive.note);
+assert.ok(!olive.raisons.some(r => !r.bon && /saturées/.test(r.txt)));
+assert.strictEqual(olive.confiance, 'complète');
+// Beurre : graisses surtout saturées, toujours pénalisé
+assert.ok(noter({ nom: 'Butter', ingredients: 'Cream, salt', categories: ['en:dairies'], graisses: 81, grasSatures: 51, sel: 1.5 }).raisons.some(r => !r.bon && /saturées/.test(r.txt)));
+
+// Snack frit ultra-transformé, 35 g de graisses dont 11 g saturées : toujours pénalisé, pas de « bonnes graisses »
+const snack = noter({ nom: 'Chips', ingredients: 'Potatoes, vegetable oil, flavour, salt', nova: 4, graisses: 35, grasSatures: 11, sel: 1.2 });
+assert.ok(snack.raisons.some(r => !r.bon && /saturées/.test(r.txt)));
+assert.ok(!snack.raisons.some(r => /bonnes graisses/.test(r.txt)));
+// Nutri-Score E avec l'énergie seule connue : la pénalité Nutri-Score s'applique encore
+assert.ok(noter({ nom: 'X', ingredients: 'Sugar, cocoa', nutriscore: 'e', kcal: 520 }).raisons.some(r => /Nutri-Score E/.test(r.txt)));
+
 console.log('OK', { haricots: haricots.note, steakBio: steakBio.note, biscuit: biscuit.note, chocolat: chocolat.note, jambon: jambon.note, cereales: cereales.note });

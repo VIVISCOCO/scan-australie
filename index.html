@@ -85,6 +85,12 @@
   .raisons { list-style:none; padding:0; margin:20px 0 0; }
   .raisons li { display:flex; gap:12px; padding:11px 0; border-top:1px solid var(--trait); font-size:16px; }
   .raisons li:last-child { border-bottom:1px solid var(--trait); }
+  .nutri { margin-top:22px; }
+  .nutri h3 { font-size:17px; margin:0 0 8px; } .nutri h3 span { color:var(--doux); font-weight:400; font-size:14px; }
+  .nutri table { width:100%; border-collapse:collapse; font-size:15px; }
+  .nutri td { padding:7px 0; border-top:1px solid var(--trait); } .nutri td:last-child { text-align:right; font-variant-numeric:tabular-nums; font-weight:600; }
+  .nutri td.sous { padding-left:14px; color:var(--doux); }
+  .nutri .texte-doux:empty { display:none; }
   .ingr { margin-top:18px; } .ingr summary { color:var(--gum); font-weight:600; padding:8px 0; cursor:pointer; }
   .ingr p { color:var(--doux); font-size:15px; margin:6px 0 0; }
   .prix label { display:block; font-weight:600; margin:26px 0 8px; }
@@ -161,6 +167,14 @@
   <h2 class="produit" id="nomProduit"></h2>
   <p class="marque-p" id="marque"></p>
   <ul class="raisons" id="raisons"></ul>
+  <section class="nutri" aria-labelledby="tNutri">
+    <h3 id="tNutri">Valeurs nutritionnelles <span>pour 100 g</span></h3>
+    <table id="tableNutri"></table>
+    <p class="texte-doux" id="nutriManque"></p>
+    <input id="photoNutri" type="file" accept="image/*" capture="environment" class="cache" aria-label="Photo du tableau nutritionnel">
+    <button class="lien" id="btnNutri">Photographier le tableau nutritionnel</button>
+    <div class="lecture cache" id="lectureNutri" role="status"><div class="rond"></div>Lecture du tableau…</div>
+  </section>
   <details class="ingr"><summary>Voir les ingrédients</summary><p id="ingredients"></p></details>
   <div class="prix">
     <label for="prix">Prix payé</label>
@@ -206,8 +220,9 @@
 <script src="https://unpkg.com/html5-qrcode@2.3.8/html5-qrcode.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/tesseract.min.js"></script>
 <!-- changer v à chaque mise à jour de ces fichiers, sinon l'iPhone garde l'ancienne version -->
-<script src="score.js?v=2"></script>
+<script src="score.js?v=5"></script>
 <script src="prix-etiquette.js?v=4"></script>
+<script src="nutrition.js?v=2"></script>
 
 
 <script>
@@ -318,20 +333,20 @@ $('btnStop').onclick = async () => { await arreterScan(); afficherAccueil(); };
 async function chercher(code) {
   codeCourant = code;
   const memoire = lire('produits', {});
-  if (memoire[code]) return afficherFiche(memoire[code]);
+  if (memoire[code]) return afficherFiche({ ...memoire[code], ...(lire('nutrition', {})[code] || {}) });
   montrer('recherche');
   let p = null;
   try {
-    const r = await fetch(`https://world.openfoodfacts.org/api/v2/product/${code}.json?fields=product_name,brands,ingredients_text,ingredients_text_en,additives_tags,labels_tags,nova_group,nutriscore_grade,categories_tags,nutriments`, { signal: AbortSignal.timeout(12000) });
+    const r = await fetch(`https://world.openfoodfacts.org/api/v2/product/${code}.json?fields=product_name,brands,ingredients_text,ingredients_text_en,additives_tags,labels_tags,nova_group,nutriscore_grade,categories_tags,nutriments,serving_quantity`, { signal: AbortSignal.timeout(12000) });
     if (r.ok) p = (await r.json()).product;
     else if (r.status !== 404) throw new Error(r.status);
   } catch { return demanderPhoto("Pas de réponse de la base de produits", "Vérifie ta connexion. Tu peux aussi photographier les ingrédients : la note se calcule sur le téléphone."); }
   const ingredients = p && (p.ingredients_text_en || p.ingredients_text);
   if (!p) return demanderPhoto('Produit inconnu', "Il n'est pas encore dans la base. Photographie la liste des ingrédients : l'appli la lit et retiendra ce produit pour la prochaine fois.");
   if (!ingredients) return demanderPhoto(p.product_name || 'Produit sans ingrédients', "Ce produit est dans la base, mais sans ses ingrédients. Photographie-les pour obtenir la note.", p.product_name);
-  const n = p.nutriments || {};
-  afficherFiche({ nom: p.product_name || 'Produit sans nom', marque: p.brands, ingredients, additifs: p.additives_tags, labels: p.labels_tags, categories: p.categories_tags, nova: p.nova_group, nutriscore: p.nutriscore_grade, sucre: n.sugars_100g, sel: n.salt_100g, proteines: n.proteins_100g,
-    grasSatures: n['saturated-fat_100g'], fibres: n.fiber_100g, kcal: n['energy-kcal_100g'] });
+  // Valeurs d'Open Food Facts, complétées par celles que Leo a photographiées pour ce produit.
+  afficherFiche({ nom: p.product_name || 'Produit sans nom', marque: p.brands, ingredients, additifs: p.additives_tags, labels: p.labels_tags, categories: p.categories_tags, nova: p.nova_group, nutriscore: p.nutriscore_grade,
+    ...nutritionOFF(p), ...(lire('nutrition', {})[code] || {}) });
 }
 
 function afficherFiche(p) {
@@ -345,6 +360,7 @@ function afficherFiche(p) {
   const tri = [...r.raisons.filter(x => !x.bon), ...r.raisons.filter(x => x.bon)];
   $('raisons').innerHTML = tri.map(x => `<li>${x.bon ? ICONE.bon : ICONE.mauvais}<span>${echap(x.txt)}</span></li>`).join('') || `<li>${ICONE.bon}<span>Rien à signaler</span></li>`;
   $('ingredients').textContent = p.ingredients;
+  afficherNutrition(p);
   const ancien = lire('prix', {})[codeCourant];
   $('prix').value = ancien != null ? ancien.toFixed(2) : '';
   $('rappelPrix').textContent = ancien != null ? 'Dernier prix payé, change-le s\'il a bougé.' : '';
@@ -360,6 +376,43 @@ function compter(fin) {
   requestAnimationFrame(pas);
 }
 $('btnRetour').onclick = $('btnRefuser').onclick = afficherAccueil;
+
+// --- Valeurs nutritionnelles : affichées si connues, sinon photo du tableau (lue sur le téléphone) ---
+const LIGNES_NUTRI = [['kcal', 'Énergie', v => Math.round(v) + ' kcal'], ['graisses', 'Graisses'], ['grasSatures', 'dont saturées', null, true],
+  ['glucides', 'Glucides'], ['sucre', 'dont sucres', null, true], ['fibres', 'Fibres'], ['proteines', 'Protéines'], ['sel', 'Sel']];
+function afficherNutrition(p) {
+  const connues = LIGNES_NUTRI.filter(([k]) => typeof p[k] === 'number' && !isNaN(p[k]));
+  $('tableNutri').innerHTML = connues.map(([k, nom, f, sous]) =>
+    `<tr><td${sous ? ' class="sous"' : ''}>${nom}</td><td>${f ? f(p[k]) : (Math.round(p[k] * 10) / 10) + ' g'}</td></tr>`).join('');
+  $('nutriManque').textContent = !connues.length ? 'La base n\'a pas les valeurs de ce produit. Photographie le tableau « Nutrition Information » : la note sera plus juste.'
+    : connues.length < 5 ? 'Valeurs incomplètes : tu peux photographier le tableau pour compléter.' : '';
+  $('btnNutri').classList.toggle('cache', connues.length >= 5);
+}
+$('btnNutri').onclick = () => $('photoNutri').click();
+$('photoNutri').onchange = async () => {
+  const f = $('photoNutri').files[0]; if (!f) return;
+  const code = codeCourant, prixTape = $('prix').value;
+  $('lectureNutri').classList.remove('cache'); $('btnNutri').disabled = true;
+  try {
+    const img = await createImageBitmap(f), k = Math.min(1, 1600 / Math.max(img.width, img.height)), c = document.createElement('canvas');
+    c.width = Math.round(img.width * k); c.height = Math.round(img.height * k); c.getContext('2d').drawImage(img, 0, 0, c.width, c.height); img.close();
+    const { data } = await Tesseract.recognize(c, 'eng');
+    const valeurs = lireTableauNutrition(data.text.split('\n'));
+    if (code !== codeCourant || $('fiche').classList.contains('cache')) throw 'fiche changée';
+    if (!Object.keys(valeurs).length) { $('nutriManque').textContent = 'Tableau illisible : reprends la photo bien en face, tout le tableau dans le cadre.'; }
+    else {
+      const toutes = lire('nutrition', {}); toutes[code] = { ...(toutes[code] || {}), ...valeurs }; ecrire('nutrition', toutes);
+      const candidats = $('candidats').innerHTML, rappel = $('rappelPrix').textContent, defil = window.scrollY;
+      afficherFiche({ ...produitCourant, ...valeurs });
+      // Garder ce que Leo avait déjà fait sur la fiche : prix, choix de prix, position.
+      $('prix').value = prixTape || $('prix').value; $('candidats').innerHTML = candidats;
+      if (prixTape) $('rappelPrix').textContent = rappel;
+      window.scrollTo(0, defil);
+      $('nutriManque').textContent = 'Valeurs lues sur la photo et gardées pour ce produit. Vérifie-les dans le tableau.';
+    }
+  } catch (e) { if (e !== 'fiche changée') $('nutriManque').textContent = 'Lecture impossible : reprends la photo.'; }
+  $('lectureNutri').classList.add('cache'); $('btnNutri').disabled = false; $('photoNutri').value = '';
+};
 
 // --- Prix lu sur l'étiquette du rayon (sur le téléphone, gratuit). « Je prends » reste la confirmation. ---
 function poserPrix(v, msg) { $('prix').value = v.toFixed(2); $('rappelPrix').textContent = msg; $('candidats').innerHTML = ''; }
