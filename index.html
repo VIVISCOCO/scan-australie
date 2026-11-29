@@ -14,7 +14,8 @@
   :root {
     --papier:#F6F7F4; --blanc:#FFFFFF; --encre:#18231E; --doux:#5E6B64; --trait:#DDE2DC;
     --gum:#2D6A55; --gum-fonce:#1F4D3D;
-    --n-excellent:#1E8E50; --n-bon:#7FAE2E; --n-moyen:#D9940F; --n-mauvais:#CF3F3A;
+    /* assez foncées pour du texte blanc lisible (contraste ≥ 4.5:1) */
+    --n-excellent:#17773F; --n-bon:#4F7716; --n-moyen:#9A5F00; --n-mauvais:#B8322E;
     --police:'Bricolage Grotesque', system-ui, sans-serif; --ticket:'IBM Plex Mono', ui-monospace, monospace;
     --bas: env(safe-area-inset-bottom, 0px);
   }
@@ -72,6 +73,10 @@
   .chiffre { font-size:104px; font-weight:800; line-height:.9; letter-spacing:-0.05em; font-variant-numeric:tabular-nums; }
   .chiffre small { font-size:24px; font-weight:600; letter-spacing:0; opacity:.85; margin-left:4px; }
   .verdict { font-size:22px; font-weight:600; margin-top:6px; }
+  .confiance { font-size:15px; opacity:.9; margin-top:2px; }
+  .confiance:empty { display:none; }
+  .prix .rappel { color:var(--doux); font-size:14px; margin:6px 0 0; }
+  .rappel:empty { display:none; }
   .produit { margin:22px 0 4px; font-size:24px; font-weight:800; line-height:1.15; letter-spacing:-0.02em; }
   .marque-p { color:var(--doux); margin:0; }
   .raisons { list-style:none; padding:0; margin:20px 0 0; }
@@ -138,6 +143,9 @@
   <h1 class="scan-titre">Vise le code-barres</h1>
   <p class="texte-doux" style="margin:0">Tiens le téléphone à 15 cm, le code bien à plat.</p>
   <div id="lecteur"></div>
+  <div id="lecteurFichier" class="cache"></div>
+  <input id="photoCode" type="file" accept="image/*" capture="environment" class="cache" aria-label="Photo du code-barres">
+  <button class="lien" id="btnPhotoCode" style="margin-top:12px">Ça ne scanne pas ? Prendre le code-barres en photo</button>
 </main>
 
 <main class="page cache" id="fiche">
@@ -145,6 +153,7 @@
     <button class="lien retour" id="btnRetour"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 18l-6-6 6-6"/></svg>Retour</button>
     <div class="chiffre"><span id="chiffre">0</span><small>/100</small></div>
     <div class="verdict" id="verdict"></div>
+    <div class="confiance" id="confiance"></div>
   </section>
   <h2 class="produit" id="nomProduit"></h2>
   <p class="marque-p" id="marque"></p>
@@ -153,6 +162,7 @@
   <div class="prix">
     <label for="prix">Prix payé</label>
     <div class="champ"><span>$</span><input id="prix" type="text" inputmode="decimal" autocomplete="off" placeholder="0.00"></div>
+    <p class="rappel" id="rappelPrix"></p>
   </div>
 </main>
 
@@ -188,7 +198,9 @@
 
 <script src="https://unpkg.com/html5-qrcode@2.3.8/html5-qrcode.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/tesseract.min.js"></script>
-<script src="score.js"></script>
+<script src="score.js?v=2"></script><!-- changer v à chaque mise à jour de score.js, sinon l'iPhone garde l'ancienne note -->
+
+
 <script>
 const $ = id => document.getElementById(id);
 // Stockage sur le téléphone. Sur iPhone, ajouter l'appli à l'écran d'accueil, sinon Safari peut l'effacer après 7 jours sans visite.
@@ -263,14 +275,33 @@ $('btnScanner').onclick = async () => {
   montrer('scan');
   try {
     const F = Html5QrcodeSupportedFormats;
-    scanner = new Html5Qrcode('lecteur', { formatsToSupport: [F.EAN_13, F.EAN_8, F.UPC_A, F.UPC_E], verbose: false });
-    await scanner.start({ facingMode: 'environment' }, { fps: 10, qrbox: { width: 260, height: 130 } }, async code => {
+    scanner = new Html5Qrcode('lecteur', { formatsToSupport: FORMATS(), verbose: false, experimentalFeatures: { useBarCodeDetectorIfSupported: true } });
+    // Image en haute résolution, mise au point continue, grande zone de lecture : le code est lu de plus loin et plus vite.
+    await scanner.start({ facingMode: 'environment' }, {
+      fps: 20, disableFlip: true,
+      // Zone moyenne : assez grande pour viser vite, assez petite pour que l'iPhone (sans détecteur natif) analyse vite.
+      qrbox: (l, h) => ({ width: Math.floor(l * 0.75), height: Math.floor(Math.min(h * 0.4, l * 0.4)) }),
+      videoConstraints: { facingMode: 'environment', width: { ideal: 1280 }, height: { ideal: 720 }, advanced: [{ focusMode: 'continuous' }] }
+    }, async code => {
       await arreterScan(); if (navigator.vibrate) navigator.vibrate(40); chercher(code);
     });
   } catch {
     await arreterScan(); afficherAccueil();
     alert("La caméra ne s'est pas ouverte. Autorise la caméra pour ce site dans les réglages du téléphone, ou tape le code-barres.");
   }
+};
+function FORMATS() { const F = Html5QrcodeSupportedFormats; return [F.EAN_13, F.EAN_8, F.UPC_A, F.UPC_E]; }
+// Secours : une photo nette du code-barres, lue sans la vidéo.
+$('btnPhotoCode').onclick = () => $('photoCode').click();
+$('photoCode').onchange = async () => {
+  const f = $('photoCode').files[0]; if (!f) return;
+  await arreterScan();
+  try {
+    const code = await new Html5Qrcode('lecteurFichier', { formatsToSupport: FORMATS(), verbose: false }).scanFile(f, false);
+    if (navigator.vibrate) navigator.vibrate(40);
+    chercher(code);
+  } catch { afficherAccueil(); alert("Aucun code-barres trouvé sur la photo. Reprends-la de plus près, bien à plat, ou tape le code."); }
+  $('photoCode').value = '';
 };
 async function arreterScan() { if (scanner) { try { await scanner.stop(); scanner.clear(); } catch {} scanner = null; } }
 $('btnStop').onclick = async () => { await arreterScan(); afficherAccueil(); };
@@ -282,7 +313,7 @@ async function chercher(code) {
   montrer('recherche');
   let p = null;
   try {
-    const r = await fetch(`https://world.openfoodfacts.org/api/v2/product/${code}.json?fields=product_name,brands,ingredients_text,ingredients_text_en,additives_tags,labels_tags,nova_group,categories_tags,nutriments`, { signal: AbortSignal.timeout(12000) });
+    const r = await fetch(`https://world.openfoodfacts.org/api/v2/product/${code}.json?fields=product_name,brands,ingredients_text,ingredients_text_en,additives_tags,labels_tags,nova_group,nutriscore_grade,categories_tags,nutriments`, { signal: AbortSignal.timeout(12000) });
     if (r.ok) p = (await r.json()).product;
     else if (r.status !== 404) throw new Error(r.status);
   } catch { return demanderPhoto("Pas de réponse de la base de produits", "Vérifie ta connexion. Tu peux aussi photographier les ingrédients : la note se calcule sur le téléphone."); }
@@ -290,7 +321,8 @@ async function chercher(code) {
   if (!p) return demanderPhoto('Produit inconnu', "Il n'est pas encore dans la base. Photographie la liste des ingrédients : l'appli la lit et retiendra ce produit pour la prochaine fois.");
   if (!ingredients) return demanderPhoto(p.product_name || 'Produit sans ingrédients', "Ce produit est dans la base, mais sans ses ingrédients. Photographie-les pour obtenir la note.", p.product_name);
   const n = p.nutriments || {};
-  afficherFiche({ nom: p.product_name || 'Produit sans nom', marque: p.brands, ingredients, additifs: p.additives_tags, labels: p.labels_tags, categories: p.categories_tags, nova: p.nova_group, sucre: n.sugars_100g, sel: n.salt_100g, proteines: n.proteins_100g });
+  afficherFiche({ nom: p.product_name || 'Produit sans nom', marque: p.brands, ingredients, additifs: p.additives_tags, labels: p.labels_tags, categories: p.categories_tags, nova: p.nova_group, nutriscore: p.nutriscore_grade, sucre: n.sugars_100g, sel: n.salt_100g, proteines: n.proteins_100g,
+    grasSatures: n['saturated-fat_100g'], fibres: n.fiber_100g, kcal: n['energy-kcal_100g'] });
 }
 
 function afficherFiche(p) {
@@ -299,11 +331,14 @@ function afficherFiche(p) {
   p.note = r.note;
   $('blocNote').style.background = couleur(r.note);
   $('verdict').textContent = r.niveau;
+  $('confiance').textContent = r.confiance === 'complète' ? '' : `Infos ${r.confiance}s : note prudente`;
   $('nomProduit').textContent = p.nom; $('marque').textContent = p.marque || '';
   const tri = [...r.raisons.filter(x => !x.bon), ...r.raisons.filter(x => x.bon)];
   $('raisons').innerHTML = tri.map(x => `<li>${x.bon ? ICONE.bon : ICONE.mauvais}<span>${echap(x.txt)}</span></li>`).join('') || `<li>${ICONE.bon}<span>Rien à signaler</span></li>`;
   $('ingredients').textContent = p.ingredients;
-  $('prix').value = '';
+  const ancien = lire('prix', {})[codeCourant];
+  $('prix').value = ancien != null ? ancien.toFixed(2) : '';
+  $('rappelPrix').textContent = ancien != null ? 'Dernier prix payé, change-le s\'il a bougé.' : '';
   montrer('fiche');
   compter(r.note);
 }
@@ -321,6 +356,7 @@ $('btnValider').onclick = () => {
   const panier = lire('panier', []);
   panier.push({ nom: produitCourant.nom, note: produitCourant.note, prix, code: codeCourant });
   ecrire('panier', panier); ajoutRecent = true;
+  if (codeCourant) { const prixConnus = lire('prix', {}); prixConnus[codeCourant] = prix; ecrire('prix', prixConnus); }
   const fin = ajoutRecent; afficherAccueil();
   if (fin) { const l = $('panier').querySelector('.nouveau'); if (l) l.scrollIntoView({ block: 'nearest' }); }
 };

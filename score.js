@@ -1,5 +1,6 @@
-// Note santé d'un produit sur 100, selon les priorités de Leo :
-// additifs, transformation, pesticides, antibiotiques/hormones, sucre, récupération.
+// Note santé d'un produit sur 100, selon l'objectif de Leo : manger sain pour la santé,
+// la récupération et l'équilibre hormonal. Additifs, transformation, sucres cachés, huiles
+// raffinées, nutrition, pesticides, antibiotiques/hormones. Sans données, pas de bonne note.
 
 // Additifs classés par numéro (les étiquettes australiennes écrivent "Preservative (282)").
 const ADDITIFS = {
@@ -26,16 +27,36 @@ const ADDITIFS = {
   }
 };
 
-const MOTS = {
-  bio: /\b(organic|biologique|\bbio\b|australian-certified-organic|aco\b|nasaa)/i,
-  elevageBon: /(antibiotic|hormone|hgp|grass.?fed|free.?range|pasture|organic)/i,
-  animal: /(meat|beef|chicken|poultry|pork|lamb|ham|bacon|sausage|salami|milk|dair|cheese|yog|butter|cream|egg|salmon|fish|seafood|prawn)/i,
-  vegetal: /(fruit|vegetable|cereal|grain|oat|wheat|rice|legume|bean|lentil|tea|coffee|cocoa|potato|tomato|berr|apple|spinach)/i,
-  ultra: /(flavour|flavor|arôme|maltodextrin|glucose syrup|fructose|dextrose|hydroly[sz]ed|isolate|modified starch|emulsifier|thickener|colour|invert sugar)/i,
-  hydrogene: /hydrogenated|hydrogéné/i
-};
+// Additifs écrits en toutes lettres sur l'étiquette → leur numéro.
+const NOMS_ADDITIFS = [
+  [/sodium nitrite/, '250'], [/potassium nitrite/, '249'], [/sodium nitrate/, '251'], [/potassium nitrate/, '252'],
+  [/titanium dioxide/, '171'], [/\btbhq\b/, '319'], [/\bbha\b/, '320'], [/\bbht\b/, '321'],
+  [/aspartame/, '951'], [/acesulfame/, '950'], [/sucralose/, '955'], [/saccharin/, '954'],
+  [/tartrazine/, '102'], [/sunset yellow/, '110'], [/allura red/, '129'], [/ponceau/, '124'],
+  [/caramel (?:colou?r )?(?:iii|3)\b/, '150c'], [/caramel (?:colou?r )?(?:iv|4)\b/, '150d'],
+  [/carrageenan/, '407'], [/polysorbate/, '433'], [/carboxymethyl ?cellulose|cellulose gum/, '466'],
+  [/phosphoric acid/, '338'], [/sodium (?:tri|di|poly)?phosphate|(?:tri|di|poly)phosphate/, '339'],
+  [/sodium benzoate/, '211'], [/calcium propionate/, '282'], [/sodium metabisulphite|sulphur dioxide|sulfite|sulphite/, '223'],
+  [/monosodium glutamate|\bmsg\b/, '621'], [/mono-? ?and di-? ?glycerides/, '471'],
+  [/potassium sorbate/, '202'], [/sorbic acid/, '200'], [/modified (?:corn |tapioca |maize )?starch/, '1442'],
+  [/maltitol/, '965'], [/sorbitol/, '420'], [/\bedta\b/, '385']
+];
 
-// Trouve les numéros d'additifs dans une liste d'ingrédients écrite à la main ou lue sur photo.
+const SUCRES = /\b(sugar|cane sugar|raw sugar|brown sugar|glucose syrup|glucose|dextrose|fructose|corn syrup|maltodextrin|invert sugar|golden syrup|rice syrup|malt extract|agave|maple syrup|honey)\b/;
+const HUILES = /\b(vegetable oils?|canola|rapeseed|sunflower oil|soybean oil|soya oil|cottonseed|palm oil|palm kernel|palm olein|vegetable fat|margarine|rice bran oil)\b/;
+const HYDROGENE = /hydrogenated|hydrogéné|interesterified/;
+const FARINE_BLANCHE = /\b(?:wheat flour|white flour|plain flour|enriched flour|refined flour)\b/;
+const AROMES = /\b(flavours?|flavors?|flavouring|arôme)\b/;
+const ULTRA = /\b(maltodextrin|glucose syrup|dextrose|hydroly[sz]ed|protein isolate|modified starch|emulsifiers?|thickeners?|colou?rs?|invert sugar|flavours?|flavors?|humectant|bulking agent|sweeteners?)\b/;
+// Les faux produits animaux (beurre de cacahuète, lait de coco…) sont retirés avant la détection.
+const FAUX_ANIMAL = /\b(peanut|cocoa|shea|nut|almond|cashew|apple) butter\b|\b(coconut|almond|oat|soy|soya|rice) (milk|cream)\b|cream of tartar/g;
+const ANIMAL = /\b(beef|veal|chicken|poultry|turkey|pork|lamb|ham|bacon|sausages?|salami|prosciutto|chorizo|mince|steak|milk|dairy|cheese|yogh?urt|butter|cream|eggs?|salmon|tuna|fish|seafood|prawns?|meats?|whey|casein)\b/;
+const BIO = /\b(organic|biologique|australian-certified-organic|aco|nasaa)\b|\bbio\b/;
+const ELEVAGE = /\b(antibiotic|hormone|hgp|grass.?fed|pasture|free.?range|organic)/;
+
+const bas = t => (t || '').toLowerCase();
+
+// Trouve les additifs d'une liste d'ingrédients écrite à la main ou lue sur photo.
 function additifsDuTexte(texte) {
   const codes = new Set();
   for (const groupe of texte.matchAll(/\(([^()]*)\)/g))
@@ -44,6 +65,8 @@ function additifsDuTexte(texte) {
       if (m) codes.add(m[1].toLowerCase());
     }
   for (const m of texte.matchAll(/\bE\s?(\d{3,4}[a-f]?)\b/gi)) codes.add(m[1].toLowerCase());
+  const t = bas(texte);
+  for (const [re, code] of NOMS_ADDITIFS) if (re.test(t)) codes.add(code);
   return [...codes];
 }
 
@@ -51,57 +74,102 @@ function niveauAdditif(code) {
   const c = code.replace(/^en:/, '').replace(/^e/, '').toLowerCase();
   for (const cle of [c, c.replace(/[a-z]+$/, '')])
     for (const niveau of ['rouge', 'orange', 'jaune'])
-      if (ADDITIFS[niveau][cle]) return { niveau, nom: ADDITIFS[niveau][cle], code: 'E' + c };
+      if (ADDITIFS[niveau][cle]) return { niveau, nom: ADDITIFS[niveau][cle], code: 'E' + cle };
   return null;
 }
 
-// produit : { ingredients, additifs[], labels[], categories[], nova, sucre, sel, proteines } (valeurs pour 100 g)
+const ingredientsListe = t => (t || '').split(/,(?![^()]*\))/).map(s => s.trim()).filter(Boolean);
+const aChiffre = v => typeof v === 'number' && !isNaN(v);
+
+// produit : { nom, ingredients, additifs[], labels[], categories[], nova, nutriscore, sucre, sel, grasSatures, fibres, proteines, kcal } (pour 100 g)
 function noter(p) {
-  const texte = [p.ingredients, ...(p.labels || []), ...(p.categories || []), p.nom].join(' ');
+  const ingr = bas(p.ingredients);
+  const liste = ingredientsListe(ingr);
+  // Les catégories « dairy-substitutes », « meat-alternatives »… sont végétales : on les retire avant la détection animale.
+  const etiquettes = bas([...(p.labels || []), ...(p.categories || [])].join(' '))
+    .replace(/\S*-(substitutes?|alternatives?|analogues?)\b/g, ' ').replace(/en:|-/g, ' ');
   const raisons = [];
   let note = 100, plafond = 100;
   const perte = (pts, txt) => { note -= pts; raisons.push({ bon: false, txt }); };
   const gain = (pts, txt) => { note += pts; raisons.push({ bon: true, txt }); };
 
-  const codes = new Set([...(p.additifs || []), ...additifsDuTexte(p.ingredients || '')]);
+  // 1. Additifs
   const vus = new Set();
-  for (const code of codes) {
+  for (const code of new Set([...(p.additifs || []), ...additifsDuTexte(p.ingredients || '')])) {
     const a = niveauAdditif(code);
     if (!a || vus.has(a.code)) continue;
     vus.add(a.code);
-    if (a.niveau === 'rouge') { perte(20, `${a.code} ${a.nom} : additif à risque`); plafond = 49; }
+    if (a.niveau === 'rouge') { perte(20, `${a.code} ${a.nom} : additif à risque`); plafond = Math.min(plafond, 49); }
     else if (a.niveau === 'orange') perte(10, `${a.code} ${a.nom} : risque modéré`);
     else perte(3, `${a.code} ${a.nom} : risque limité`);
   }
 
-  // Transformation : NOVA d'Open Food Facts, sinon estimation depuis les ingrédients.
+  // 2. Ingrédients qui trahissent un produit raffiné
+  const sucreIdx = liste.findIndex(x => SUCRES.test(x.replace(/sugar snap/, '')));
+  if (sucreIdx >= 0) perte(sucreIdx < 3 ? 20 : 10, sucreIdx < 3 ? 'Sucre ajouté parmi les premiers ingrédients' : 'Sucre ajouté');
+  if (HYDROGENE.test(ingr)) { perte(20, 'Huile hydrogénée (graisses trans)'); plafond = Math.min(plafond, 49); }
+  else if (HUILES.test(ingr)) perte(12, 'Huile raffinée (canola, tournesol, palme ou « vegetable oil »)');
+  if (FARINE_BLANCHE.test(ingr) && !/wholemeal|whole ?grain|whole wheat/.test(ingr)) perte(8, 'Farine blanche raffinée');
+  if (AROMES.test(ingr)) perte(5, 'Arômes ajoutés');
+
+  // 3. Transformation : NOVA d'Open Food Facts, sinon estimation depuis les ingrédients
   let nova = p.nova;
-  if (!nova && p.ingredients) {
-    const nb = p.ingredients.split(/,(?![^()]*\))/).length;
-    nova = (MOTS.ultra.test(p.ingredients) || vus.size > 0 || nb > 10) ? 4 : (nb > 3 ? 3 : 1);
+  if (!nova && liste.length) {
+    const marqueurs = ULTRA.test(ingr) || vus.size > 0 || HUILES.test(ingr) || sucreIdx >= 0;
+    nova = marqueurs || liste.length > 8 ? 4 : liste.length > 3 ? 3 : 1;
   }
   if (nova === 4) perte(25, 'Ultra-transformé');
   else if (nova === 3) perte(10, 'Transformé');
-  else if (nova === 1) gain(0, 'Brut ou peu transformé');
+  else if (nova <= 2 && nova) gain(0, 'Brut ou peu transformé');
 
-  const bio = MOTS.bio.test(texte);
-  if (MOTS.animal.test(texte)) {
-    if (MOTS.elevageBon.test(texte)) gain(5, 'Élevage mieux contrôlé (bio, plein air, sans antibiotiques ou hormones)');
-    else perte(15, 'Produit animal sans garantie sur les antibiotiques et les hormones');
-  } else if (MOTS.vegetal.test(texte)) {
-    if (bio) gain(5, 'Bio : pas de pesticides de synthèse');
-    else perte(10, 'Végétal non bio : pesticides probables');
+  // 4. Nutrition pour 100 g
+  const nutrition = ['sucre', 'sel', 'grasSatures', 'fibres', 'proteines', 'kcal'].some(k => aChiffre(p[k]));
+  if (aChiffre(p.sucre)) {
+    if (p.sucre > 22.5) perte(20, `Très sucré (${Math.round(p.sucre)} g / 100 g) : mauvais pour l'équilibre hormonal`);
+    else if (p.sucre > 10) perte(10, `Sucré (${Math.round(p.sucre)} g / 100 g)`);
+    else if (p.sucre > 5) perte(4, `Un peu sucré (${Math.round(p.sucre)} g / 100 g)`);
+  }
+  if (aChiffre(p.grasSatures)) {
+    if (p.grasSatures > 5) perte(12, `Riche en graisses saturées (${Math.round(p.grasSatures)} g / 100 g)`);
+    else if (p.grasSatures > 2.5) perte(5, `Graisses saturées (${p.grasSatures.toFixed(1)} g / 100 g)`);
+  }
+  if (aChiffre(p.sel)) {
+    if (p.sel > 1.5) perte(12, `Très salé (${p.sel.toFixed(1)} g / 100 g)`);
+    else if (p.sel > 0.9) perte(5, `Salé (${p.sel.toFixed(1)} g / 100 g)`);
+  }
+  if (aChiffre(p.kcal) && p.kcal > 450 && nova >= 3) perte(6, `Très calorique (${Math.round(p.kcal)} kcal / 100 g)`);
+  if (aChiffre(p.fibres) && p.fibres >= 6) gain(6, `Riche en fibres (${Math.round(p.fibres)} g / 100 g)`);
+  else if (aChiffre(p.fibres) && p.fibres >= 3) gain(3, `Source de fibres (${Math.round(p.fibres)} g / 100 g)`);
+  if (aChiffre(p.proteines) && p.proteines >= 15) gain(8, `Riche en protéines (${Math.round(p.proteines)} g / 100 g) : bon pour la récupération`);
+  else if (aChiffre(p.proteines) && p.proteines >= 10) gain(5, `Source de protéines (${Math.round(p.proteines)} g / 100 g)`);
+  if (!nutrition && p.nutriscore) {
+    const pts = { a: 0, b: 3, c: 8, d: 15, e: 22 }[p.nutriscore];
+    if (pts) perte(pts, `Nutri-Score ${p.nutriscore.toUpperCase()}`);
   }
 
-  if (MOTS.hydrogene.test(p.ingredients || '')) { perte(20, 'Huile hydrogénée (graisses trans)'); plafond = 49; }
-  if (p.sucre > 22.5) perte(15, `Très sucré (${Math.round(p.sucre)} g / 100 g) : mauvais pour l'équilibre hormonal`);
-  else if (p.sucre > 10) perte(7, `Sucré (${Math.round(p.sucre)} g / 100 g)`);
-  if (p.sel > 1.5) perte(10, `Très salé (${p.sel.toFixed(1)} g / 100 g)`);
-  if (p.proteines >= 10) gain(5, `Riche en protéines (${Math.round(p.proteines)} g / 100 g) : bon pour la récupération`);
+  // 5. Pesticides, antibiotiques et hormones
+  const texteAnimal = (ingr + ' ' + bas(p.nom) + ' ' + etiquettes).replace(FAUX_ANIMAL, ' ');
+  const bio = BIO.test(etiquettes + ' ' + ingr + ' ' + bas(p.nom));
+  const principal = (liste[0] || bas(p.nom)).replace(FAUX_ANIMAL, ' ');
+  if (ANIMAL.test(principal) || (!liste.length && ANIMAL.test(texteAnimal)) || /\b(meats?|dairies|dairy|eggs|fishes|seafood)\b/.test(etiquettes)) {
+    if (ELEVAGE.test(etiquettes + ' ' + bas(p.nom) + ' ' + ingr)) gain(5, 'Élevage mieux contrôlé (bio, plein air, nourri à l\'herbe ou sans antibiotiques ni hormones)');
+    else perte(15, 'Produit animal sans garantie sur les antibiotiques et les hormones');
+  } else if (bio) gain(5, 'Bio : pas de pesticides de synthèse');
+  else perte(10, 'Non bio : pesticides probables');
+
+  // 6. Données manquantes : pas de bonne note sans preuves
+  let confiance = 'complète';
+  if (!liste.length) { plafond = Math.min(plafond, 50); confiance = 'très partielle'; raisons.push({ bon: false, txt: 'Ingrédients inconnus : note limitée à 50' }); }
+  else if (!nutrition && !p.nutriscore) {
+    const simple = liste.length <= 3 && vus.size === 0 && sucreIdx < 0 && !HUILES.test(ingr);
+    plafond = Math.min(plafond, simple ? 90 : 70);
+    confiance = 'partielle';
+    raisons.push({ bon: false, txt: `Pas de valeurs nutritionnelles : note limitée à ${simple ? 90 : 70}` });
+  }
 
   note = Math.max(0, Math.min(100, plafond, Math.round(note)));
   const niveau = note >= 75 ? 'Excellent' : note >= 50 ? 'Bon' : note >= 25 ? 'Médiocre' : 'Mauvais';
-  return { note, niveau, raisons };
+  return { note, niveau, raisons, confiance };
 }
 
 if (typeof module !== 'undefined') module.exports = { noter, additifsDuTexte, niveauAdditif };
