@@ -77,6 +77,9 @@
   .confiance:empty { display:none; }
   .prix .rappel { color:var(--doux); font-size:14px; margin:6px 0 0; }
   .rappel:empty { display:none; }
+  .candidats { display:flex; flex-wrap:wrap; gap:8px; margin-top:10px; }
+  .candidats p { width:100%; margin:0; color:var(--doux); font-size:14px; }
+  .candidats button { border:1.5px solid var(--gum); background:var(--blanc); color:var(--gum-fonce); border-radius:10px; padding:10px 16px; font-weight:800; font-size:18px; }
   .produit { margin:22px 0 4px; font-size:24px; font-weight:800; line-height:1.15; letter-spacing:-0.02em; }
   .marque-p { color:var(--doux); margin:0; }
   .raisons { list-style:none; padding:0; margin:20px 0 0; }
@@ -163,6 +166,10 @@
     <label for="prix">Prix payé</label>
     <div class="champ"><span>$</span><input id="prix" type="text" inputmode="decimal" autocomplete="off" placeholder="0.00"></div>
     <p class="rappel" id="rappelPrix"></p>
+    <input id="photoEtiquette" type="file" accept="image/*" capture="environment" class="cache" aria-label="Photo de l'étiquette prix">
+    <button class="photo-btn" id="btnEtiquette" style="margin-top:12px"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20.6 13.4l-7.2 7.2a2 2 0 0 1-2.8 0L3 13V3h10l7.6 7.6a2 2 0 0 1 0 2.8z"/><circle cx="7.5" cy="7.5" r="1.5"/></svg>Lire le prix sur l'étiquette</button>
+    <div class="lecture cache" id="lectureEtiquette" role="status"><div class="rond"></div>Lecture de l'étiquette…</div>
+    <div class="candidats" id="candidats" aria-live="polite"></div>
   </div>
 </main>
 
@@ -198,7 +205,9 @@
 
 <script src="https://unpkg.com/html5-qrcode@2.3.8/html5-qrcode.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/tesseract.min.js"></script>
-<script src="score.js?v=2"></script><!-- changer v à chaque mise à jour de score.js, sinon l'iPhone garde l'ancienne note -->
+<!-- changer v à chaque mise à jour de ces fichiers, sinon l'iPhone garde l'ancienne version -->
+<script src="score.js?v=2"></script>
+<script src="prix-etiquette.js?v=4"></script>
 
 
 <script>
@@ -339,6 +348,7 @@ function afficherFiche(p) {
   const ancien = lire('prix', {})[codeCourant];
   $('prix').value = ancien != null ? ancien.toFixed(2) : '';
   $('rappelPrix').textContent = ancien != null ? 'Dernier prix payé, change-le s\'il a bougé.' : '';
+  $('candidats').innerHTML = '';
   montrer('fiche');
   compter(r.note);
 }
@@ -350,6 +360,42 @@ function compter(fin) {
   requestAnimationFrame(pas);
 }
 $('btnRetour').onclick = $('btnRefuser').onclick = afficherAccueil;
+
+// --- Prix lu sur l'étiquette du rayon (sur le téléphone, gratuit). « Je prends » reste la confirmation. ---
+function poserPrix(v, msg) { $('prix').value = v.toFixed(2); $('rappelPrix').textContent = msg; $('candidats').innerHTML = ''; }
+// Mode « texte éparpillé » (une étiquette n'est pas un paragraphe) et photo réduite : les très gros chiffres
+// d'une photo de téléphone ne sont pas lus en pleine taille. On essaie deux tailles.
+let lecteurPrix = null;
+async function lireEtiquettePrix(fichier) {
+  if (!lecteurPrix) { lecteurPrix = await Tesseract.createWorker('eng'); await lecteurPrix.setParameters({ tessedit_pageseg_mode: '11' }); }
+  const img = await createImageBitmap(fichier);
+  let r = { prix: null, candidats: [] };
+  try { for (const cote of [1200, 600]) {
+    const k = Math.min(1, cote / Math.max(img.width, img.height)), c = document.createElement('canvas');
+    c.width = Math.round(img.width * k); c.height = Math.round(img.height * k);
+    c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+    r = lirePrixEtiquette((await lecteurPrix.recognize(c)).data.words || []);
+    if (r.prix != null || r.candidats.length) break;
+  } } finally { img.close(); } // une photo de 12 Mpx décodée pèse ~48 Mo : la libérer, sinon Safari finit par planter
+  return r;
+}
+$('btnEtiquette').onclick = () => $('photoEtiquette').click();
+$('photoEtiquette').onchange = async () => {
+  const f = $('photoEtiquette').files[0]; if (!f) return;
+  const code = codeCourant;
+  $('lectureEtiquette').classList.remove('cache'); $('btnEtiquette').disabled = true; $('candidats').innerHTML = '';
+  try {
+    const r = await lireEtiquettePrix(f);
+    // Leo a quitté la fiche pendant la lecture : ne pas mettre ce prix sur un autre produit.
+    if (code !== codeCourant || $('fiche').classList.contains('cache')) throw 'fiche changée';
+    if (r.prix != null) poserPrix(r.prix, 'Prix lu sur l\'étiquette : vérifie-le avant de valider.');
+    else if (r.candidats.length) {
+      $('candidats').innerHTML = (r.centimesIllisibles ? '<p>Centimes trop petits pour être lus : tape le prix exact, ou choisis :</p>' : '<p>Lequel est le prix ?</p>') + r.candidats.map(v => `<button data-prix="${v}">${dollars(v)}</button>`).join('');
+    } else $('rappelPrix').textContent = 'Prix illisible : reprends la photo plus près, bien en face, ou tape-le.';
+  } catch (e) { if (e !== 'fiche changée') $('rappelPrix').textContent = 'Lecture impossible : tape le prix.'; }
+  $('lectureEtiquette').classList.add('cache'); $('btnEtiquette').disabled = false; $('photoEtiquette').value = '';
+};
+$('candidats').addEventListener('click', e => { const b = e.target.closest('[data-prix]'); if (b) poserPrix(+b.dataset.prix, 'Prix choisi : vérifie-le avant de valider.'); });
 $('btnValider').onclick = () => {
   const prix = parseFloat($('prix').value.replace(',', '.').replace('$', ''));
   if (!(prix >= 0)) { $('prix').focus(); $('prix').placeholder = 'Indique le prix'; return; }
